@@ -1,0 +1,14 @@
+http:
+  routers:
+    identity-admin:
+      rule: 'Host(`{{ env "IDENTITY_HOST" }}`)'
+      entryPoints: [websecure]
+      service: identity-admin
+      priority: 10000
+      tls:
+        certResolver: letsencrypt
+  services:
+    identity-admin:
+      loadBalancer:
+        servers:
+          - url: http://authentik:9000
