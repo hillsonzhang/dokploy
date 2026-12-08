@@ -53,7 +53,10 @@ class MockAuthentik:
         if path == "outposts/instances/outpost/":
             if method == "PATCH":
                 self.providers = payload["providers"]
-            return {"managed": "goauthentik.io/outposts/embedded", "providers": self.providers}
+            return {
+                "managed": "goauthentik.io/outposts/embedded", "providers": self.providers,
+                "config": {"authentik_host": "https://id.example.test"},
+            }
         assert method == "POST"
         data = {"pk": self.writes, **payload}
         if path == "providers/proxy/":
@@ -228,6 +231,8 @@ class ControllerTest(unittest.TestCase):
                     self.send_header("X-authentik-username", "alice")
                     self.send_header("X-authentik-uid", "uid-alice")
                     self.send_header("X-authentik-meta-provider", key("application:id", "app.example.test"))
+                elif self.path == AUTH_CHECK and self.headers.get("Cookie") == "missing-claims":
+                    self.send_response(200)
                 elif self.path == AUTH_CHECK and not self.headers.get("Cookie"):
                     self.send_response(302)
                     self.send_header("Location", CALLBACK + "/start")
@@ -274,7 +279,11 @@ class ControllerTest(unittest.TestCase):
 
             def get(path="/", cookie=None, host="app.example.test"):
                 conn = http.client.HTTPSConnection("127.0.0.1", port, context=ssl._create_unverified_context())
-                headers = {"Host": host, "X-authentik-uid": "spoofed", "X-Forwarded-Host": "untrusted.example"}
+                headers = {
+                    "Host": host, "X-authentik-uid": "uid-alice", "X-authentik-username": "alice",
+                    "X-authentik-meta-provider": key("application:id", host),
+                    "X-Forwarded-Host": "untrusted.example",
+                }
                 if cookie:
                     headers["Cookie"] = cookie
                 try:
@@ -298,6 +307,7 @@ class ControllerTest(unittest.TestCase):
             self.assertEqual(get(cookie="session=ok")[0], 403)
             self.allow_alice()
             self.assertEqual(get(cookie="session=ok"), (200, None, b"app"))
+            self.assertEqual(get(cookie="missing-claims")[0], 403)
             self.assertEqual(get(cookie="anonymous")[0], 418)
             self.assertEqual(get(host="unknown.example.test")[0], 404)
             self.api.unavailable = True

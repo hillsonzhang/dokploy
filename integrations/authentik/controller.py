@@ -48,7 +48,7 @@ class Authentik:
             headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"},
             method=method,
         )
-        with self.opener.open(request, timeout=3) as response:
+        with self.opener.open(request, timeout=3 if method == "GET" else 15) as response:
             return json.load(response)
 
     def list(self, path, **filters):
@@ -61,10 +61,12 @@ class Authentik:
         raise Closed("Too many API pages")
 
     def one(self, path, **filters):
+        options = {
+            "core/applications/": {"superuser_full_list": "true"},
+            "core/groups/": {"include_users": "false"},
+        }
         found = [
-            item for item in self.list(
-                path, **filters, **({"superuser_full_list": "true"} if path == "core/applications/" else {})
-            )
+            item for item in self.list(path, **filters, **options.get(path, {}))
             if all(item.get(key.removesuffix("__iexact")) == value for key, value in filters.items())
         ]
         if len(found) > 1:
@@ -165,6 +167,7 @@ class Controller:
             "invalidation_flow": self.invalidation,
             "skip_path_regex": "",
             "basic_auth_enabled": False,
+            "intercept_header_auth": False,
         }
         provider = self.api.one("providers/proxy/", name__iexact=slug)
         if provider is None:
@@ -217,6 +220,9 @@ class Controller:
         outpost = self.api.request(path)
         if outpost.get("managed") != "goauthentik.io/outposts/embedded":
             raise Closed("Expected the dedicated embedded outpost")
+        public_identity = outpost["config"].get("authentik_host", "").rstrip("/")
+        if public_identity != f"https://{self.identity_host}":
+            raise Closed("Set the embedded outpost authentik_host to the public identity URL")
         with closing(self.state_db()) as db:
             owned = {row[0] for row in db.execute("SELECT provider FROM host WHERE enrolled = 1")}
         if set(outpost["providers"]) - owned:
